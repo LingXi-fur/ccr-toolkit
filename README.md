@@ -6,7 +6,7 @@
 [![Offline checks](https://github.com/LingXi-fur/ccr-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/LingXi-fur/ccr-toolkit/actions/workflows/ci.yml)
 [MIT](LICENSE) · Zero runtime dependencies · No account, key, or install step
 
-[English](#english) · [简体中文](#简体中文)
+[English](#english) · [简体中文](#简体中文) · [Diagnostics / 诊断示例](docs/diagnostics.md) · [Isolated test / 隔离实测](docs/isolated-host.md)
 
 ---
 
@@ -19,9 +19,9 @@ Two failure classes cost real hours before they were understood:
 1. **A screenshot became a billable wall of text.** One 219 KB image inside a `tool_result` was forwarded as inline base64 text — **147,618 input tokens for a single image**, and four of them reliably triggered upstream `400 context_too_large`.
 2. **A legal partial tool round was rejected.** Claude Code may send one assistant message with N tool calls and answer with M < N results in the next user message. Some upstreams demand an output for every call and answer `400 No tool output found for function call`.
 
-CCR Toolkit extracts the fixes for both, plus a drift checker and a publish gate, into one small repository you can **read, test offline, and adapt** — without copying anyone's credentials or routing setup.
+Start by comparing two synthetic requests. The checker can also spot a follow-up that arrives before its tool result. Apply only the transforms needed on an affected route. Existing provider selections and defaults stay unchanged.
 
-> **Experimental [v0.2.0 pre-release](https://github.com/LingXi-fur/ccr-toolkit/releases/tag/v0.2.0) · Unofficial.** The offline suite checks message structure. Real CCR loading and upstream vision behavior remain unverified.
+> **Experimental [v0.3.0 pre-release](https://github.com/LingXi-fur/ccr-toolkit/releases/tag/v0.3.0) · Unofficial.** The real CCR 3.1.6 gateway loaded the plugin in a disposable Linux ARM64 container. [14 synthetic requests](docs/isolated-host.md) reached a loopback mock. Live providers, vision quality and costs remain untested.
 
 ### Quick start
 
@@ -35,10 +35,22 @@ bash scripts/test.sh
 
 The offline suite uses synthetic messages and temporary configurations. No network access, model calls, production changes or restarts. See the [verification record](docs/verification.md) for test counts. The badge covers the commit tested by Actions.
 
+### See a failure and a corrected request
+
+```bash
+node bin/ccr-compat.mjs
+node bin/ccr-compat.mjs --before examples/compat-before.json \
+  --input examples/compat-ordered.json --strict
+```
+
+The first example warns about premature user content, an image serialized as text and a missing structured image. The second passes with the same image moved to user content. [Use your own sanitized example](docs/diagnostics.md) with `--input`, optional `--before` and `--json`. No key or running service is needed.
+
 ### What's inside
 
 | Component | Solves | Guardrail |
 | --- | --- | --- |
+| [`ccr-compat`](docs/diagnostics.md) | Check a request or compare two conversions | Fixed codes and counts, offline |
+| `split-tool-followups` | Keep complete tool results ahead of follow-ups on affected Responses routes | Explicit opt-in, leaves ambiguous rounds alone |
 | `lift-tool-images` | Move supported tool images into the same user message | Explicit opt-in for trusted images only |
 | `strip-tool-images` | Tool-result media and detected large binary payloads → text placeholders | Explicit provider opt-in; top-level user media untouched |
 | `fix-partial-tool-rounds` | Omits assistant tool calls still missing results in the next user message | Only edits assistant calls; keeps a placeholder for emptied turns |
@@ -71,12 +83,14 @@ Only for an affected provider, [`split-tool-followups`](examples/responses-order
 
 ```text
 plugins/tool-result-compat/   gateway compatibility transforms (single .mjs, no deps)
+bin/ccr-compat.mjs            offline comparison and synthetic demo
 bin/ccr-doctor.sh             thin entry for the doctor
 scripts/doctor.py             static diagnostics (bounded reads, snapshot DB)
 scripts/check_public_content.py  publish-content gate (worktree / index / HEAD)
 scripts/run_real_host.py      preflight-only real-host readiness gate
 tests/                        offline regressions (Python + Node)
-docs/                         compatibility, verification, troubleshooting (Chinese)
+tests/isolated/               separate opt-in container with a loopback mock
+docs/                         diagnostics, integration, verification, troubleshooting
 ```
 
 ### Diagnostics without side effects
@@ -115,8 +129,7 @@ python3 -I scripts/run_real_host.py --metadata-only --ccr-entry "$entry"
 ```
 
 - `METADATA MATCH` (exit 0) checks the entry layout and the pinned package name and version, **3.1.6**. A mismatch or invalid input exits 2. This does not authenticate the installation.
-- A static review covered the 3.1.6 transform path. **Real loading remains unverified.** The separate `--allow-real-host` probe is paused. Its success would still end with `BLOCKED integration-not-implemented`, exit 2.
-- Three individually approved probes exited −6 / 71 / −11 while the policy approached a complete bootstrap set; the hard-stop rule paused that route. Resuming needs a separately scoped isolation mechanism and fresh authorization. No unsandboxed fallback exists.
+- For a real CLI and synthetic upstream, see [the isolated integration test](docs/isolated-host.md). It is separate from the [historical macOS preflight](docs/compatibility.md) whose `--allow-real-host` route remains paused. The default suite never starts CCR.
 
 Details: [compatibility](docs/compatibility.md) · [verification](docs/verification.md).
 
@@ -133,9 +146,9 @@ Git modes read the selected object snapshot (not worktree files), reject links/s
 ### Small by design
 
 - **No** global bundle patching, auto-registration, model switching, or credential storage.
-- **No** stop/restart/kill, database restore, checkpoint, or permission changes.
+- **No** changes to live services, databases or permissions. The optional integration runner controls only its own disposable test environment.
 - **No** personal configurations, conversations, screenshots, or production replays bundled.
-- Earlier fixes received a separate static review. That review did not cover the 0.2.0 changes.
+- The earlier independent review predates the 0.2.0 and 0.3.0 additions.
 
 ### Contribute & license
 
@@ -154,9 +167,9 @@ MIT licensed. Independent from, and not endorsed by, [Claude Code Router](https:
 1. **一张截图变成一整段计费文本。** `tool_result` 里一张 219 KB 图片被按内联 base64 文本转发——**单图 147,618 input tokens**，四张就稳定触发上游 `400 context_too_large`。
 2. **合法的部分工具回合被拒。** Claude Code 允许一条 assistant 消息发 N 个工具调用、下一条 user 消息只回 M < N 个结果；部分上游要求每个调用都有输出，直接回 `400 No tool output found for function call`。
 
-CCR Toolkit 把这两个修复，加上漂移检查与发布门禁，提取成一套**源码可读、离线可测、按需接入**的小工具，不需要照搬任何人的密钥或路由配置。
+可以先用合成请求判断图片去了哪里、追问有没有跑到工具结果前面，再按服务商选择需要的修复。已有默认行为保持不变。
 
-> **实验性[预发布版 v0.2.0](https://github.com/LingXi-fur/ccr-toolkit/releases/tag/v0.2.0) · 非官方。** 离线样例验证了消息结构。真实 CCR 加载和上游视觉效果仍未验证。
+> **实验性[预发布版 v0.3.0](https://github.com/LingXi-fur/ccr-toolkit/releases/tag/v0.3.0) · 非官方。** 已在一次性 Linux ARM64 容器里用真实 CCR 3.1.6 加载插件，[14 组合成请求](docs/isolated-host.md)到达本地模拟上游。尚未测试真实服务商、模型识图或费用。
 
 ### 快速开始
 
@@ -170,10 +183,22 @@ bash scripts/test.sh
 
 离线套件只用合成消息与临时配置，不联网、不调模型、不改生产配置、不重启服务。测试计数见[验证记录](docs/verification.md)。徽章仅对应 Actions 实际检查的提交。
 
+### 一分钟对照故障和修复
+
+```bash
+node bin/ccr-compat.mjs --lang zh
+node bin/ccr-compat.mjs --before examples/compat-before.json \
+  --input examples/compat-ordered.json --lang zh --strict
+```
+
+第一条会提示追问提前、图片被当作文本、结构化图片减少。第二条用同一张图片复查，工具结果在前，图片和问题在后，严格模式通过。[用自己的脱敏样例检查](docs/diagnostics.md)时可加 `--input`、`--before` 和 `--json`。无需启动服务或提供密钥。
+
 ### 里面有什么
 
 | 组件 | 解决什么 | 防护 |
 | --- | --- | --- |
+| [`ccr-compat`](docs/diagnostics.md) | 检查单份请求或比较转换前后 | 离线输出固定诊断码和计数 |
+| `split-tool-followups` | 让受影响的 Responses 路由先输出完整工具结果再发送追问 | 单独选择，遇到不明确的回合就跳过 |
 | `lift-tool-images` | 把支持的工具图片移到同条用户消息中 | 单独选择，仅用于可信图片 |
 | `strip-tool-images` | 工具结果媒体与检测到的大二进制 → 文本占位 | 必须显式选 provider；顶层 user 媒体不动 |
 | `fix-partial-tool-rounds` | 略去下一条 user 消息中仍无结果的 assistant 工具调用 | 只改 assistant 调用；空回合保留占位 |
@@ -206,10 +231,12 @@ CCR 3.1.6 的部分路径本身就会移动工具图片。先对比原生路径�
 
 ```text
 plugins/tool-result-compat/   网关兼容变换（单 .mjs，零依赖）
+bin/ccr-compat.mjs            请求对比和合成故障演示
 bin/ccr-doctor.sh             doctor 薄入口
 scripts/doctor.py             静态诊断（有界读取、快照查库）
 scripts/check_public_content.py  发布内容门禁（工作区 / 暂存 / HEAD）
-scripts/run_real_host.py      仅预检的实机就绪门禁
+scripts/run_real_host.py      版本核对与历史 macOS 预检
+tests/isolated/               可选的容器测试和本地模拟上游
 tests/                        离线回归（Python + Node）
 docs/                         兼容、验证、排错文档（中文）
 ```
@@ -250,8 +277,7 @@ python3 -I scripts/run_real_host.py --metadata-only --ccr-entry "$entry"
 ```
 
 - 输出 `METADATA MATCH`、退出码 0 表示入口布局与包名、版本 **3.1.6** 匹配。输入无效或不匹配返回 2。此检查不认证安装来源。
-- 已静态核对 3.1.6 的变换路径。**真实加载仍未验证。** 单独的 `--allow-real-host` 探针路线仍暂停。即使探针成功，也会报告 `BLOCKED integration-not-implemented`，返回 2。
-- 三次逐次批准的探针以 −6 / 71 / −11 退出，策略逐步逼近完整启动集合；按硬停点规则该路线已暂停。恢复需另定隔离机制与新的授权范围。不提供无沙箱降级。
+- 如需复现插件加载和模拟转发，请使用[独立容器测试](docs/isolated-host.md)。旧 macOS `--allow-real-host` 探针仍暂停。默认测试不会启动 CCR。
 
 细节：[兼容边界](docs/compatibility.md) · [验证记录](docs/verification.md)。
 
@@ -268,9 +294,9 @@ Git 模式读选定对象快照（不是工作区文件）；链接、子模块�
 ### 有意保持小而克制
 
 - **不**改全局 bundle、不自动注册、不切模型、不存凭据。
-- **不** stop/restart/kill、不恢复数据库、不 checkpoint、不改权限。
+- **不**操作现用服务、恢复数据库或改权限。可选容器测试只控制自己创建的测试环境。
 - **不**附带个人配置、会话、截图或生产重放。
-- 早期修复的独立静态复核仅覆盖当时的代码，未覆盖 0.2.0 新增内容。
+- 早期的独立静态复核范围不含 0.2.0 和 0.3.0 新增内容。
 
 ### 贡献与许可
 

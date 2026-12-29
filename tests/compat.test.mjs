@@ -225,3 +225,15 @@ test('byte cap includes whitespace, and structural limits reject oversized trave
   assert.throws(()=>check({input:Array(50001).fill(ask)}));
   assert.throws(()=>check({messages:[{role:'user',content:Array(50000).fill('x')}]}));
 });
+
+test('the ordered example reproduces the same image at user level and passes the strict CLI', () => {
+  const file = name => fileURLToPath(new URL('../examples/compat-' + name + '.json',import.meta.url));
+  const result = cli(['--input',file('ordered'),'--before',file('before'),'--strict','--json']);
+  assert.equal(result.status,0);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.status,'PASS');
+  assert.deepEqual(report.findings,[{code:'IMAGE_TO_USER', count:1, level:'INFO'}]);
+  assert.equal(report.after.userImages,1);
+  assert.equal(report.after.toolImages,0);
+  assert.equal(report.after.results,1);
+});

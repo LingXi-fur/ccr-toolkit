@@ -14,7 +14,9 @@
 
 接口参考项目为 [musistudio/claude-code-router](https://github.com/musistudio/claude-code-router)。本次复核 `@musistudio/claude-code-router` 3.1.6 的包元数据与部分变换路径。3.0.22 的历史结论单独标注。本项目不分发其安装 bundle，与上游无隶属关系。
 
-核实到的上游许可如下，保留其署名；若后续纳入任何上游代码片段，必须继续核对具体文件和版本的许可。
+0.3.0 的[可选隔离测试](docs/isolated-host.md)会读取使用者另行准备的 CCR、Node 镜像、better-sqlite3 及其原生模块、bindings、file-uri-to-path、node-forge、undici。仓库仅提供测试代码和固定版本校验值，未捆绑这些发行包或镜像。相关依赖的使用与分发分别遵循各自的许可。
+
+以下保留上游 MIT 许可与署名。
 
 ```text
 MIT License
