@@ -114,7 +114,6 @@ class ReadinessTests(unittest.TestCase):
         import json
         version = version or gate.EXPECTED_VERSION
         name = name or gate.EXPECTED_PACKAGE
-        import json
         package = self.root / 'package'
         entry = package / 'dist' / 'main' / 'cli.js'
         entry.parent.mkdir(parents=True)
@@ -125,6 +124,48 @@ class ReadinessTests(unittest.TestCase):
     def test_expected_package_metadata(self):
         entry = self.fixture_entry()
         self.assertEqual(gate.inspect_entry(entry), entry.resolve())
+
+    def test_metadata_only_accepts_published_host_without_starting_anything(self):
+        entry = self.fixture_entry(version='3.1.6')
+        with patch.object(gate.sys, 'platform', 'linux'), \
+                patch.object(gate, 'sandbox_available') as available, \
+                patch.object(gate, 'probe_workspace') as workspace, \
+                patch.object(gate, 'bounded_probe') as probe, \
+                patch.object(gate.subprocess, 'Popen') as spawn:
+            self.assertEqual(gate.main(['--metadata-only', '--ccr-entry', str(entry)]), 0)
+        for call in (available, workspace, probe, spawn):
+            call.assert_not_called()
+
+    def test_metadata_output_is_scoped_and_omits_paths(self):
+        entry = self.fixture_entry()
+        run = self.run_gate('--metadata-only', '--ccr-entry', str(entry))
+        self.assertEqual(run.returncode, 0)
+        self.assertIn('METADATA MATCH', run.stdout)
+        self.assertIn(gate.EXPECTED_VERSION, run.stdout)
+        self.assertIn('integration unverified', run.stdout)
+        self.assertNotIn(str(self.root), run.stdout + run.stderr)
+        self.assertNotIn('probe=', run.stdout)
+
+    def test_metadata_only_rejects_version_mismatch_without_echo(self):
+        entry = self.fixture_entry(version='unexpected-private-value')
+        run = self.run_gate('--metadata-only', '--ccr-entry', str(entry))
+        self.assertEqual(run.returncode, 2)
+        self.assertIn('unsupported-package', run.stderr)
+        self.assertNotIn('unexpected-private-value', run.stderr + run.stdout)
+        self.assertNotIn(str(self.root), run.stderr + run.stdout)
+
+    def test_metadata_only_refuses_mixed_modes_and_abbreviations_before_read(self):
+        with patch.object(gate, 'inspect_entry') as inspect, patch.object(gate, 'bounded_probe') as probe:
+            for args in (['--metadata-only'], ['--metadata-only', '--allow-real-host', '--ccr-entry', '/x'],
+                         ['--allow', '--ccr-entry', '/x'], ['--meta', '--ccr-entry', '/x']):
+                self.assertEqual(gate.main(args), 2)
+        inspect.assert_not_called()
+        probe.assert_not_called()
+
+    def test_previous_host_not_silently_accepted(self):
+        run = self.run_gate('--metadata-only', '--ccr-entry', str(self.fixture_entry(version='3.1.3')))
+        self.assertEqual(run.returncode, 2)
+        self.assertIn('unsupported-package', run.stderr)
 
     def test_unknown_version_refused(self):
         entry = self.fixture_entry(version='9.0.0')

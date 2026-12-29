@@ -33,7 +33,7 @@ cd ccr-toolkit
 bash scripts/test.sh
 ```
 
-Synthetic messages and temporary configurations only. **No network, no model calls, no production changes, no restarts.** Current suite: **107/107** (plugin 27, doctor 31, content scanner 22, preflight gate 27). Not real-host integration evidence; check the badge run for the commit you care about.
+The offline suite uses synthetic messages and temporary configurations. No network access, model calls, production changes or restarts. See the [verification record](docs/verification.md) for test counts. The badge covers the commit tested by Actions.
 
 ### What's inside
 
@@ -62,7 +62,7 @@ bin/ccr-doctor.sh             thin entry for the doctor
 scripts/doctor.py             static diagnostics (bounded reads, snapshot DB)
 scripts/check_public_content.py  publish-content gate (worktree / index / HEAD)
 scripts/run_real_host.py      preflight-only real-host readiness gate
-tests/                        107 offline regressions (Python + Node)
+tests/                        offline regressions (Python + Node)
 docs/                         compatibility, verification, troubleshooting (Chinese)
 ```
 
@@ -92,10 +92,17 @@ Exit codes: `0` PASS/WARN, `1` FAIL (or WARN under `--strict`), `2` invalid argu
 
 `setup(ctx)` returns two `gatewayRequestTransforms`, selectable by ID. **No provider is selected by default, so nothing changes until you opt in.** See the [configuration example](examples/plugin-config.example.json) — it is not a complete registration file, and this repo deliberately ships no install command for an unverified host interface.
 
-Real-host status, stated once and honestly:
+#### Check the installed host version
 
-- Host plugin facts (fields, permissions, module resolution, transform application) were **source-audited on CCR 3.0.22**. The local install moved to **3.1.3 on 2026-11-06**; those facts were not re-audited, and the preflight metadata gate now pins 3.1.3.
-- Real loading is **unverified; CCR has never been started by this repo**. `run_real_host.py` is preflight-only — explicit opt-in permits a metadata check and a fixed `true` sandbox probe, never CCR startup; even success ends `BLOCKED integration-not-implemented`, exit 2.
+The offline tools run on Node 20+. CCR 3.1.6 itself declares Node 22+. If `ccr` is on PATH, check its package metadata without executing the CLI or running a sandbox probe.
+
+```bash
+entry="$(python3 -I -c 'import pathlib,shutil; print(pathlib.Path(shutil.which("ccr")).resolve(strict=True))')"
+python3 -I scripts/run_real_host.py --metadata-only --ccr-entry "$entry"
+```
+
+- `METADATA MATCH` (exit 0) checks the entry layout and the pinned package name and version, **3.1.6**. A mismatch or invalid input exits 2. This does not authenticate the installation.
+- A static review covered the 3.1.6 transform path. **Real loading remains unverified.** The separate `--allow-real-host` probe is paused. Its success would still end with `BLOCKED integration-not-implemented`, exit 2.
 - Three individually approved probes exited −6 / 71 / −11 while the policy approached a complete bootstrap set; the hard-stop rule paused that route. Resuming needs a separately scoped isolation mechanism and fresh authorization. No unsandboxed fallback exists.
 
 Details: [compatibility](docs/compatibility.md) · [verification](docs/verification.md).
@@ -148,7 +155,7 @@ cd ccr-toolkit
 bash scripts/test.sh
 ```
 
-只用合成消息与临时配置。**不联网、不调模型、不改生产配置、不重启服务。** 当前套件 **107/107**（插件 27、doctor 31、内容扫描 22、预检门禁 27）。这不是实机集成证据；请核对你所关注提交对应的徽章 Actions 运行。
+离线套件只用合成消息与临时配置，不联网、不调模型、不改生产配置、不重启服务。测试计数见[验证记录](docs/verification.md)。徽章仅对应 Actions 实际检查的提交。
 
 ### 里面有什么
 
@@ -177,7 +184,7 @@ bin/ccr-doctor.sh             doctor 薄入口
 scripts/doctor.py             静态诊断（有界读取、快照查库）
 scripts/check_public_content.py  发布内容门禁（工作区 / 暂存 / HEAD）
 scripts/run_real_host.py      仅预检的实机就绪门禁
-tests/                        107 项离线回归（Python + Node）
+tests/                        离线回归（Python + Node）
 docs/                         兼容、验证、排错文档（中文）
 ```
 
@@ -207,10 +214,17 @@ bash bin/ccr-doctor.sh --usage --expected-model example-model --expected-provide
 
 `setup(ctx)` 返回两个 `gatewayRequestTransforms`，按 ID 可分别启用。**默认不选任何 provider，未显式启用前不改任何请求。** 见[配置样例](examples/plugin-config.example.json)——它不是完整注册文件，宿主接口未验证前本仓库刻意不提供安装命令。
 
-实机状态，一次说清：
+#### 检查已安装宿主的版本
 
-- 宿主插件事实（字段、权限、module 解析、transform 应用）系 **CCR 3.0.22 安装源码审计**。本机 2026-11-06 升至 **3.1.3**；上述事实未随 3.1.3 复审，预检元数据门禁已改 pin 3.1.3。
-- 真实加载**未验证；本仓库从未启动过 CCR**。`run_real_host.py` 仅预检——显式 opt-in 只允许元数据检查与固定 `true` 沙箱探针，绝不启动 CCR；即便探针成功也以 `BLOCKED integration-not-implemented`、退出码 2 结束。
+离线工具要求 Node 20+。CCR 3.1.6 宿主自身要求 Node 22+。如果 `ccr` 在 PATH 中，可只核对版本。以下命令不执行 CCR，不调用沙箱探针。
+
+```bash
+entry="$(python3 -I -c 'import pathlib,shutil; print(pathlib.Path(shutil.which("ccr")).resolve(strict=True))')"
+python3 -I scripts/run_real_host.py --metadata-only --ccr-entry "$entry"
+```
+
+- 输出 `METADATA MATCH`、退出码 0 表示入口布局与包名、版本 **3.1.6** 匹配。输入无效或不匹配返回 2。此检查不认证安装来源。
+- 已静态核对 3.1.6 的变换路径。**真实加载仍未验证。** 单独的 `--allow-real-host` 探针路线仍暂停。即使探针成功，也会报告 `BLOCKED integration-not-implemented`，返回 2。
 - 三次逐次批准的探针以 −6 / 71 / −11 退出，策略逐步逼近完整启动集合；按硬停点规则该路线已暂停。恢复需另定隔离机制与新的授权范围。不提供无沙箱降级。
 
 细节：[兼容边界](docs/compatibility.md) · [验证记录](docs/verification.md)。

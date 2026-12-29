@@ -21,10 +21,10 @@ MAX_METADATA = 65536
 MAX_ENTRY = 16 * 1024 * 1024
 MAX_OUTPUT = 65536
 # Single source of truth for the pinned host version; bump this on upgrade.
-# Source-derived plugin facts in docs were audited on 3.0.22 bytes and
-# are not re-audited per upgrade.
+# This pins the package label only. See docs/compatibility.md for the scope
+# of the separate static review and the status of host integration.
 EXPECTED_PACKAGE = '@musistudio/claude-code-router'
-EXPECTED_VERSION = '3.1.3'
+EXPECTED_VERSION = '3.1.6'
 
 
 class GateError(Exception):
@@ -188,13 +188,21 @@ def probe_workspace():
 
 
 def main(argv=None):
-    parser = Parser(description=__doc__)
-    parser.add_argument('--allow-real-host', action='store_true', help='explicitly permit a sandbox capability probe; does not start CCR')
+    parser = Parser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--metadata-only', action='store_true',
+                      help='check the entry path and pinned package metadata without a sandbox probe')
+    mode.add_argument('--allow-real-host', action='store_true', help='explicitly permit a sandbox capability probe; does not start CCR')
     parser.add_argument('--ccr-entry', type=Path, help='absolute installed dist/main/cli.js path; metadata only, never executed')
     try:
         args = parser.parse_args(argv)
-        if not args.allow_real_host or args.ccr_entry is None:
+        if args.ccr_entry is None or not (args.metadata_only or args.allow_real_host):
             raise GateError('explicit-opt-in-and-entry-required')
+        if args.metadata_only:
+            inspect_entry(args.ccr_entry)
+            print('METADATA MATCH %s %s. CCR not started, integration unverified.' %
+                  (EXPECTED_PACKAGE, EXPECTED_VERSION))
+            return 0
         if sys.platform != 'darwin':
             raise GateError('unsupported-platform')
         inspect_entry(args.ccr_entry)
