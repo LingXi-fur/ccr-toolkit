@@ -17,7 +17,7 @@ const EMBEDDED_BINARY_SCAN_STEP_CHARS = 4096;
 const EMBEDDED_BINARY_FIELD_PADDING_CHARS = 64;
 const TEXT_BINARY_FIELD_NAMES = ['"data"', "'data'", '"file_data"', "'file_data'", '"base64"', "'base64'", '"bytes"', "'bytes'", '"blob"', "'blob'", '"content_bytes"', "'content_bytes'"];
 const DEFAULT_TRANSFORM_IDS = ['strip-tool-images', 'fix-partial-tool-rounds'];
-const TRANSFORM_IDS = [...DEFAULT_TRANSFORM_IDS, 'lift-tool-images'];
+const TRANSFORM_IDS = [...DEFAULT_TRANSFORM_IDS, 'lift-tool-images', 'split-tool-followups'];
 const INLINE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 function routeInfo(input) {
@@ -358,6 +358,52 @@ function fixPartialToolRounds(body, mutate) {
   return changed;
 }
 
+// Some Responses converters flush user content before the results in the same
+// message. Only split a complete, adjacent round. Never infer the target API.
+function followupOffset(messages, index) {
+  const msg = messages[index];
+  const count = resultPrefix(msg);
+  if (!count || count === msg.content.length || messages[index + 1]?.role === 'user') return 0;
+  if (Object.keys(msg).some((key) => key !== 'role' && key !== 'content')) return 0;
+  const prev = messages[index - 1];
+  if (prev?.role !== 'assistant' || !Array.isArray(prev.content) || prev.cache_control) return 0;
+  if (prev.content.some((item) => item?.cache_control || !['text', 'tool_use'].includes(item?.type))) return 0;
+  const calls = prev.content.filter((item) => item?.type === 'tool_use');
+  if (calls.length !== count || calls.some((c) => typeof c.id !== 'string' || !c.id.trim())) return 0;
+  const pending = new Set(calls.map((call) => call.id));
+  const isText = (item) => item?.type === 'text' && typeof item.text === 'string';
+  for (const block of msg.content.slice(0, count)) {
+    if (!pending.delete(block.tool_use_id) || block.is_error) return 0;
+    if (typeof block.content !== 'string' &&
+        !(Array.isArray(block.content) && block.content.every(isText))) return 0;
+  }
+  for (const item of msg.content.slice(count)) {
+    if (item?.cache_control) return 0;
+    if (isText(item) && item.text.trim()) continue;
+    if (!isInlineImage(item) || item.source.url !== undefined) return 0;
+  }
+  return count;
+}
+
+function splitToolFollowups(body, _cfg, mutate) {
+  if (!Array.isArray(body?.messages)) return false;
+  const parts = [];
+  let changed = false;
+  for (const [index, msg] of body.messages.entries()) {
+    const count = followupOffset(body.messages, index);
+    if (!count) {
+      if (mutate) parts.push(msg);
+      continue;
+    }
+    if (!mutate) return true;
+    parts.push({ role: 'user', content: msg.content.slice(0, count) },
+      { role: 'user', content: msg.content.slice(count) });
+    changed = true;
+  }
+  if (changed) body.messages = parts;
+  return changed;
+}
+
 export function setup(ctx = {}) {
   const { cfg, transforms } = configuration(ctx.pluginConfig);
   const providers = new Set(cfg.providers);
@@ -400,6 +446,7 @@ export function setup(ctx = {}) {
         ? transform('lift-tool-images', liftToolImages)
         : transform('strip-tool-images', sanitizeToolPayloads),
       transform('fix-partial-tool-rounds', (body, _cfg, mutate) => fixPartialToolRounds(body, mutate)),
+      ...(transforms.has('split-tool-followups') ? [transform('split-tool-followups', splitToolFollowups)] : []),
     ],
   };
 }

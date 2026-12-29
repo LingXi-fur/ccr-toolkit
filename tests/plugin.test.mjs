@@ -270,3 +270,96 @@ test('a large inline image moves once without being duplicated into text or logs
   assert.deepEqual(output.messages[0].content[2], big);
   assert.deepEqual(p.warnings, []);
 });
+
+const splitId = 'split-tool-followups';
+const calls = (...ids) => ({
+  role: 'assistant', content: ids.map((id) => ({ type: 'tool_use', name: 'read', id, input: {} })),
+});
+const followup = (...content) => ({ role: 'user', content });
+const paired = (tail = [text('next')]) => ({
+  messages: [calls('a'), followup(toolResult('a', [text('done')]), ...tail)],
+});
+async function pipeline(body, transforms, routedModel = route) {
+  const p = plugin({ providers: [provider], transforms });
+  for (const t of p.gatewayRequestTransforms) {
+    body = (await t.transform({ body, routedModel }))?.body ?? body;
+  }
+  return body;
+}
+
+test('split is not selected by any earlier configuration', async () => {
+  const body = freeze(paired());
+  for (const ids of [undefined, [], [liftId], ['strip-tool-images'], ['fix-partial-tool-rounds']]) {
+    assert.equal(await pipeline(body, ids), body);
+  }
+});
+test('split puts the entire result batch ahead of the follow-up without changing block order', async () => {
+  const blocks = [toolResult('b', 'second'), toolResult('a', [text('first')])];
+  const tail = [text('question'), image(), text('last')];
+  const input = freeze({ model: 'demo', messages: [calls('a', 'b'), followup(...blocks, ...tail)] });
+  const out = await pipeline(input, [splitId]);
+  assert.deepEqual(out, { model: 'demo', messages: [input.messages[0], followup(...blocks), followup(...tail)] });
+  assert.equal(await pipeline(out, [splitId]), out);
+  assert.equal(input.messages.length, 2);
+});
+test('standalone split neither lifts nor strips tool images', async () => {
+  const body = freeze({ messages: [calls('a'), followup(toolResult('a', [image()]), text('hi'))] });
+  assert.equal(await pipeline(body, [splitId]), body);
+});
+test('lift and split preserve original user media and work after explicit partial repair', async () => {
+  const transforms = [splitId, 'fix-partial-tool-rounds', liftId];
+  const shot = inline('tool');
+  const own = inline('user');
+  const body = freeze({ messages: [calls('a','missing'), followup(toolResult('a', [shot]), text('hi'), own)] });
+  const out = await pipeline(body, transforms);
+  assert.deepEqual(out.messages, [
+    calls('a'),
+    followup(toolResult('a', [text('[Tool result 1, image 1 attached below]')])),
+    followup(text('Tool result 1, image 1'), shot, text('hi'), own),
+  ]);
+  assert.equal(await pipeline(out, transforms), out);
+});
+test('strip and split move only the user follow-up after the omitted tool result', async () => {
+  const body = freeze({ messages: [calls('a'), followup(toolResult('a', [image()]), text('question'))] });
+  const out = await pipeline(body, [splitId, 'strip-tool-images']);
+  assert.deepEqual(out.messages, [calls('a'), followup(toolResult('a', [text('[image omitted]')])), followup(text('question'))]);
+});
+test('split skips invalid or ambiguous pairings and result-only turns', async () => {
+  const a = toolResult('a', 'ok'), b = toolResult('b', 'ok'), tail = text('question');
+  for (const messages of [
+    [followup(a, tail)], [calls('b'), followup(a, tail)], [calls('a'), followup(a)],
+    [calls('a','b'), followup(a, tail)], [calls('a','a'), followup(a,b,tail)],
+    [calls('a','b'), followup(a,a,tail)], [calls('a','b'), followup(a,tail,b)],
+    [calls('a'), followup(a,tail), followup(text('next'))],
+    [calls('a'), followup({ ...a, is_error: true }, tail)],
+    [calls(' '), followup(toolResult(' ', 'ok'), tail)],
+    [{ ...calls('a'), cache_control: { type: 'ephemeral' } }, followup(a, tail)],
+    [{ role: 'assistant', content: [...calls('a').content, {type:'thinking'}] }, followup(a,tail)],
+  ]) {
+    const input = freeze({ messages });
+    assert.equal(await pipeline(input, [splitId]), input);
+  }
+});
+test('split preserves caching boundaries, non-text results and unknown message fields', async () => {
+  const cache = { type: 'ephemeral' }, a = toolResult('a', 'ok'), tail = text('followup');
+  for (const msg of [
+    { ...followup(a,tail), cache_control: cache }, { ...followup(a,tail), metadata: { example:true } },
+    followup({ ...a, cache_control:cache }, tail), followup(a, { ...tail, cache_control:cache }),
+    followup(toolResult('a', [{ ...tail, cache_control:cache }]), tail),
+    followup(toolResult('a', [{ type:'document' }]), tail), followup(a, {type:'unknown'}),
+    followup(a, { ...image(), source: { ...image().source, url: 'example' } }),
+    followup(a, {type:'text',text:''}), followup(a, {type:'image',source:{type:'url',url:'example'}}),
+  ]) {
+    const input = freeze({ messages:[calls('a'),msg] });
+    assert.equal(await pipeline(input,[splitId]),input);
+  }
+});
+test('split is provider scoped and does not run twice on a multi-round history', async () => {
+  const input = freeze({ messages: [...paired().messages, ...paired([image()]).messages] });
+  for (const bad of ['another/model', 'malformed-route', '']) {
+    assert.equal(await pipeline(input,[splitId],bad),input);
+  }
+  const out = await pipeline(input,[splitId]);
+  assert.equal(out.messages.length,6);
+  assert.equal(await pipeline(out,[splitId]),out);
+});

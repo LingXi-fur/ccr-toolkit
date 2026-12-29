@@ -14,7 +14,7 @@ Node 20+、Python 3.9+ 是代码预期最低要求，不代表每个版本已测
 
 ## 插件语义
 
-`setup({pluginConfig, logger})` 返回两个 `gatewayRequestTransforms`。每项 `transform({body,routedModel})` 在需要修改时返回 `{body: 新对象}`；不需要时返回 `undefined`，不修改输入。
+`setup({pluginConfig, logger})` 默认返回两个 `gatewayRequestTransforms`。仅显式选择 `split-tool-followups` 时追加第三个。每项 `transform({body,routedModel})` 在需要修改时返回 `{body: 新对象}`；不需要时返回 `undefined`，不修改输入。
 
 - `providers`：数组或逗号分隔字符串，必须明确配置。默认空列表，即不改任何请求。
 - `transforms` 接受数组或逗号分隔字符串。省略或空列表沿用 `strip-tool-images` 和 `fix-partial-tool-rounds`。若选择 `lift-tool-images`，第一个注册项改为移动图片，第二个回合修复项仅在明确选中时才生效。移除与移动不能同时启用。禁用全部操作时应清空 `providers`。
@@ -45,6 +45,14 @@ Node 20+、Python 3.9+ 是代码预期最低要求，不代表每个版本已测
 ### `fix-partial-tool-rounds`
 
 只修改 assistant 消息里的 `tool_use`，仅用紧邻的下一条 user 消息中的 `tool_result.tool_use_id` 配对，删除该回合没有对应结果的调用。assistant 只剩空内容时保留文本占位。user 消息不删改，不拿其它回合同 ID 的结果配对。结果若分散在多条 user 消息或非紧邻位置，不支持此启发式；不要在这类历史上启用。它不修复孤立 result 或错误顺序，也不应接收增量流片段。
+
+### `split-tool-followups`
+
+这项实验只应在已确认有顺序问题的 Responses 路由上显式启用。插件按服务商匹配，不能判定目标协议。不要给混用多种协议的服务商统一打开。
+
+- 选择的媒体变换和回合修复先执行。拆分时，上一条 assistant 的工具调用必须与当前 user 开头连续的结果组完整配对。结果须为字符串或文本块数组，后面跟非空文字或受支持的内联图片。保留各自顺序和 ID，后续内容成为下一条 user 消息。仅选拆分不会搬运工具内的图片。
+- 错误结果、相关缓存标记、重复或缺失 ID、存在额外的 user 消息字段、下一条已是 user 或不支持的块结构会让拆分跳过本轮。先执行的媒体变换仍可能生效。拆分只处理当前请求，撤销时从 `transforms` 中移除该项，保留其它明确选择的项。若要完全停用，请清空 `providers`。
+- 上游 [图片处理提案](https://github.com/The-NeXT-AI/ai-gateway/pull/28) 和 [Responses 顺序提案](https://github.com/The-NeXT-AI/ai-gateway/pull/35) 分别处理这两个问题。后续升级请重新对照。若原生顺序正确，优先不启用拆分。
 
 ## 接入与撤销
 

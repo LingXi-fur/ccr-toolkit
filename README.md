@@ -61,6 +61,12 @@ node examples/compare-image-modes.mjs
 
 Lift places a numbered marker where each image was. Labeled images follow all tool results, ahead of the user's original text or uploads. This changes how tool content is presented. Only enable it for trusted images that may be sent to that provider. Images can incur charges. No vision or cost improvement is guaranteed.
 
+### Experimental Responses ordering
+
+CCR 3.1.6 can already move tool images during route resolution. Compare the native route before selecting lift. An independent issue affects some Responses conversions. If a single user message carries both tool results and a follow-up, the user content can precede the corresponding outputs.
+
+Only for an affected provider, [`split-tool-followups`](examples/responses-order.example.json) keeps complete results in the first user message and moves the follow-up into a second one. The example also selects lift, so use it only for trusted images. The split changes turn boundaries. Test without it if a gateway merges adjacent messages. [Limits and upstream context](docs/compatibility.md#split-tool-followups).
+
 ### Repository layout
 
 ```text
@@ -189,6 +195,12 @@ node examples/compare-image-modes.mjs
 | [移动图片](examples/lift-tool-images.example.json) | 0 | 1 | 保留 |
 
 移动模式在每张图的原位置留下编号，把带相同编号的图片放到整组工具结果之后、原用户文字和上传内容之前。该模式会改变工具内容的呈现身份，只应用于可信且允许发送给该 provider 的图片。图片仍可能计费，不能保证模型识图或降低用量。
+
+### Responses 顺序实验
+
+CCR 3.1.6 的部分路径本身就会移动工具图片。先对比原生路径，再决定是否启用移图。同一条消息中含工具结果和追问时，部分 Responses 转换会先输出追问。
+
+仅对已经复现顺序问题的服务商尝试 [`split-tool-followups`](examples/responses-order.example.json)。完整结果和追问会分成两条相邻用户消息。示例同时开启移图，只用于可信图片。如果中间层重新合并消息，拆分可能失效。详见[适用范围](docs/compatibility.md#split-tool-followups)。
 
 ### 仓库布局
 
