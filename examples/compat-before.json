@@ -1,0 +1,12 @@
+{
+  "messages": [
+    {"role":"user","content":"Read the synthetic pixel."},
+    {"role":"assistant","content":[{"type":"tool_use","id":"example-shot","name":"read_pixel","input":{}}]},
+    {"role":"user","content":[
+      {"type":"tool_result","tool_use_id":"example-shot","content":[
+        {"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"}}
+      ]},
+      {"type":"text","text":"What color is it?"}
+    ]}
+  ]
+}

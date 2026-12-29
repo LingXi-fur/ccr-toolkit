@@ -6,8 +6,11 @@ cd "$ROOT"
 PYTHON="$(command -v python3)" || exit 2
 bash -n bin/ccr-doctor.sh scripts/test.sh
 node --check plugins/tool-result-compat/index.mjs
+node --check bin/ccr-compat.mjs
+node --check scripts/compat.mjs
 "$PYTHON" -I -c 'import ast; from pathlib import Path; [ast.parse(p.read_text(), filename=str(p)) for d in ("scripts", "tests") for p in Path(d).glob("*.py")]; print("Python syntax: PASS")'
 node --test --test-reporter=tap tests/plugin.test.mjs
+node --test --test-reporter=tap tests/compat.test.mjs
 node examples/compare-image-modes.mjs
 # Includes temporary local Git repositories; no fetch, remote helper, or server.
 # Readiness regressions mock sandbox checks; never run the real-host probe or CCR.

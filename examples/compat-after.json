@@ -1,0 +1,8 @@
+{
+  "input": [
+    {"role":"user","content":"Read the synthetic pixel."},
+    {"type":"function_call","call_id":"example-shot","name":"read_pixel","arguments":"{}"},
+    {"type":"message","role":"user","content":[{"type":"input_text","text":"What color is it?"}]},
+    {"type":"function_call_output","call_id":"example-shot","output":"[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC\"}}]"}
+  ]
+}
