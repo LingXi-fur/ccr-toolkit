@@ -16,7 +16,9 @@ const EMBEDDED_BINARY_SCAN_WINDOW_CHARS = 8192;
 const EMBEDDED_BINARY_SCAN_STEP_CHARS = 4096;
 const EMBEDDED_BINARY_FIELD_PADDING_CHARS = 64;
 const TEXT_BINARY_FIELD_NAMES = ['"data"', "'data'", '"file_data"', "'file_data'", '"base64"', "'base64'", '"bytes"', "'bytes'", '"blob"', "'blob'", '"content_bytes"', "'content_bytes'"];
-const TRANSFORM_IDS = ['strip-tool-images', 'fix-partial-tool-rounds'];
+const DEFAULT_TRANSFORM_IDS = ['strip-tool-images', 'fix-partial-tool-rounds'];
+const TRANSFORM_IDS = [...DEFAULT_TRANSFORM_IDS, 'lift-tool-images'];
+const INLINE_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 function routeInfo(input) {
   const route = input?.routedModel;
@@ -41,13 +43,16 @@ function configuration(value) {
   if (cfg.providers.some((p) => !/^[a-z0-9_.-]+$/.test(p))) throw new TypeError('Invalid providers');
   const transforms = list(cfg.transforms, 'transforms');
   if (transforms.some((id) => !TRANSFORM_IDS.includes(id))) throw new TypeError('Invalid transforms');
+  if (transforms.includes('lift-tool-images') && transforms.includes('strip-tool-images')) {
+    throw new TypeError('lift-tool-images and strip-tool-images are mutually exclusive');
+  }
   for (const key of ['maxInlinePayloadBytes', 'maxTextPayloadBytes']) {
     if (!Number.isSafeInteger(cfg[key]) || cfg[key] < 1 || cfg[key] > 16_777_216) throw new TypeError(`Invalid ${key}`);
   }
   for (const key of ['placeholder', 'binaryPlaceholder']) {
     if (typeof cfg[key] !== 'string' || cfg[key].length > 512 || /[\x00-\x1f\x7f]/.test(cfg[key])) throw new TypeError(`Invalid ${key}`);
   }
-  return { cfg, transforms: new Set(transforms.length ? transforms : TRANSFORM_IDS) };
+  return { cfg, transforms: new Set(transforms.length ? transforms : DEFAULT_TRANSFORM_IDS) };
 }
 
 function byteLength(value) {
@@ -276,6 +281,62 @@ function sanitizeToolPayloads(body, cfg, mutate) {
   }
   return changed;
 }
+
+function isInlineImage(item) {
+  const source = item?.source;
+  // Match the declared inline format only. Do not decode bytes or resolve URLs.
+  return item?.type === 'image' && source?.type === 'base64' &&
+    INLINE_IMAGE_TYPES.has(source.media_type) && typeof source.data === 'string' &&
+    source.data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(source.data);
+}
+
+// Keep tool results contiguous. A malformed group or a cache boundary inside
+// it makes moving part of the group ambiguous. Leave that entire turn alone.
+function resultPrefix(message) {
+  if (message?.role !== 'user' || message.cache_control || !Array.isArray(message.content)) return 0;
+  const ids = new Set();
+  for (const [index, block] of message.content.entries()) {
+    if (block?.type !== 'tool_result') continue;
+    const id = block.tool_use_id;
+    if (index !== ids.size || typeof id !== 'string' || !id || ids.has(id) || block.cache_control) return 0;
+    if (Array.isArray(block.content) && block.content.some((item) => item?.cache_control)) return 0;
+    ids.add(id);
+  }
+  return ids.size;
+}
+
+// A lift changes the trust boundary. It is never selected by default.
+// Use turn-local ordinals so labels do not repeat arbitrary tool IDs or text.
+function liftToolImages(body, _cfg, mutate) {
+  if (!Array.isArray(body?.messages)) return false;
+  let changed = false;
+  for (const message of body.messages) {
+    const end = resultPrefix(message);
+    if (!end) continue;
+    const attachments = [];
+    for (let i = 0; i < end; i++) {
+      const block = message.content[i];
+      if (block.is_error || !Array.isArray(block.content)) continue;
+      if (!mutate) {
+        if (block.content.some(isInlineImage)) return true;
+        continue;
+      }
+      let number = 0;
+      block.content = block.content.map((item) => {
+        if (!isInlineImage(item)) return item;
+        const label = `Tool result ${i + 1}, image ${++number}`;
+        attachments.push({ type: 'text', text: label }, item);
+        return { type: 'text', text: `[${label} attached below]` };
+      });
+    }
+    if (attachments.length) {
+      message.content = [...message.content.slice(0, end), ...attachments, ...message.content.slice(end)];
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 function fixPartialToolRounds(body, mutate) {
   if (!body || !Array.isArray(body.messages)) return false;
   let changed = false;
@@ -335,7 +396,9 @@ export function setup(ctx = {}) {
   return {
     diagnostics,
     gatewayRequestTransforms: [
-      transform('strip-tool-images', sanitizeToolPayloads),
+      transforms.has('lift-tool-images')
+        ? transform('lift-tool-images', liftToolImages)
+        : transform('strip-tool-images', sanitizeToolPayloads),
       transform('fix-partial-tool-rounds', (body, _cfg, mutate) => fixPartialToolRounds(body, mutate)),
     ],
   };

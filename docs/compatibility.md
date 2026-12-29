@@ -7,8 +7,8 @@
 | CCR 宿主 | 3.1.6 包元数据、setup 及变换注册与应用的静态复核。旧版 3.0.22 的字段笔记另列 | 真实加载、配置迁移、跨版本运行与模型效果 |
 | 插件 | 合成 host 模拟按顺序调用 transforms；返回 `{body}` 或 `undefined` | 真服务请求、生产并发与跨版本行为 |
 | Doctor | 合成 SQLite、临时 HOME、字面量export文件、模拟 HTTP 边界 | 真实wrapper通常含额外shell，可能因不支持而FAIL |
-| 运行平台 | macOS / Node24 / Python3.11；Python3.9.6另跑doctor与扫描器通过；首版Linux远端CI已通过 | 本轮Linux验证须核对对应提交的Actions结果，不能沿用首版成绩 |
-| 独立复核 | 首版五项修复通过；本轮三项边界问题修复后静态复核APPROVE | 不等同于完整安全审计或发布验收 |
+| 运行平台 | macOS 上使用 Node 24.10.0，分别配合 Python 3.9.6、3.11.9 和 3.15.3 运行完整离线套件 | 0.2.0 的 Linux 验证需核对对应提交的 Actions 结果 |
+| 独立复核 | 早期复核覆盖首版五项修复和后续三项边界修复 | 0.2.0 新增内容未单独送审，完整安全审计和发布验收尚未完成 |
 
 Node 20+、Python 3.9+ 是代码预期最低要求，不代表每个版本已测试。没有第三方包、锁文件或依赖安装步骤；原生包管理审计无依赖对象，不把这等同于供应链审计通过。
 
@@ -17,7 +17,7 @@ Node 20+、Python 3.9+ 是代码预期最低要求，不代表每个版本已测
 `setup({pluginConfig, logger})` 返回两个 `gatewayRequestTransforms`。每项 `transform({body,routedModel})` 在需要修改时返回 `{body: 新对象}`；不需要时返回 `undefined`，不修改输入。
 
 - `providers`：数组或逗号分隔字符串，必须明确配置。默认空列表，即不改任何请求。
-- `transforms`：数组或逗号分隔字符串。默认两个；空列表同样表示两个，不表示禁用。要全部禁用，请移除宿主注册或把 `providers` 设为空。
+- `transforms` 接受数组或逗号分隔字符串。省略或空列表沿用 `strip-tool-images` 和 `fix-partial-tool-rounds`。若选择 `lift-tool-images`，第一个注册项改为移动图片，第二个回合修复项仅在明确选中时才生效。移除与移动不能同时启用。禁用全部操作时应清空 `providers`。
 - `routedModel`：当前仅接受 `provider/model`，provider 为字母、数字、点、下划线、连字符；model 另允许冒号。多段路径和逗号形式不变换，给固定诊断。较窄的语法是保守 no-op，不代表 CCR 所有合法模型都受支持。
 - 未匹配 provider 或 route 异常：不变换，按原因每 5 分钟限频日志，实例内数字计数；不记录 route、body、会话或真实 provider 值。
 - 阈值需为 1 到 16 MiB 的安全整数；占位符最多 512 字符，不允许控制字符。错误配置抛 `TypeError`，由宿主决定插件加载失败后的行为。
@@ -32,6 +32,15 @@ Node 20+、Python 3.9+ 是代码预期最低要求，不代表每个版本已测
 - 结构化字段达到 `maxInlinePayloadBytes` 就可替换；普通文本仅超过 `maxTextPayloadBytes` 才扫描。
 - `tool_reference` 保留，空/null/missing 结果换空结果占位。
 - 顶层 user 图片不变，普通文本不变；类 base64 的长字符串可能被误判。需要保留二进制原文时不要启用此 transform。
+
+### `lift-tool-images`
+
+[离线对照](../examples/compare-image-modes.mjs)使用[单独配置](../examples/lift-tool-images.example.json)。只有选中 provider 并明确选择此模式才会移动图片。此模式保留图片字节，不进行媒体净化。只适用于可信的工具输出、允许将这些图片发送给该 provider 且需要视觉信息的场景。
+
+- 只处理 user 消息开头连续的 `tool_result` 组。结果 ID 为空、缺失或组内重复，结果块顺序不合法，或消息、结果块及其直接内容带缓存控制标记时，跳过该条消息的移动。错误结果不移动图片。另行选中的回合修复仍遵守其自身规则。
+- 只移动结果内容数组内直接出现的 `type: image`。要求 source 类型为 base64，声明 PNG、JPEG、GIF 或 WebP，数据为非空的标准 base64 字符且长度为 4 的整数倍。仅做格式筛选，不解码或认证图像。URL、文件引用、文档和非图片内容原样保留。不会下载远程图片。
+- 每张图片的编号取自当前消息中的结果顺序和该结果内可移动图片的顺序。原位置留文本标记，图片按原顺序紧跟整组结果，位于原用户附言或上传内容之前。原 `tool_use_id` 保持不变，标签中不复制原始 ID。重复处理不会再次移动已移出的图片。
+- 该模式改变图片所处的上下文。模型可能把工具输出当成用户内容，不应以此转发不受信任的截图。该模式无法修复上游视觉能力、图片配额、错误配对或存储问题。
 
 ### `fix-partial-tool-rounds`
 

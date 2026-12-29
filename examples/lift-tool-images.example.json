@@ -1,0 +1,4 @@
+{
+  "providers": ["example-provider"],
+  "transforms": ["lift-tool-images"]
+}

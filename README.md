@@ -21,7 +21,7 @@ Two failure classes cost real hours before they were understood:
 
 CCR Toolkit extracts the fixes for both, plus a drift checker and a publish gate, into one small repository you can **read, test offline, and adapt** — without copying anyone's credentials or routing setup.
 
-> **Experimental `0.1.0` · Unofficial.** Algorithms have synthetic tests; real CCR plugin loading is not yet verified. This is a toolkit to evaluate, not a drop-in installer.
+> **Experimental [v0.2.0 pre-release](https://github.com/LingXi-fur/ccr-toolkit/releases/tag/v0.2.0) · Unofficial.** The offline suite checks message structure. Real CCR loading and upstream vision behavior remain unverified.
 
 ### Quick start
 
@@ -39,25 +39,32 @@ The offline suite uses synthetic messages and temporary configurations. No netwo
 
 | Component | Solves | Guardrail |
 | --- | --- | --- |
+| `lift-tool-images` | Move supported tool images into the same user message | Explicit opt-in for trusted images only |
 | `strip-tool-images` | Tool-result media and detected large binary payloads → text placeholders | Explicit provider opt-in; top-level user media untouched |
 | `fix-partial-tool-rounds` | Omits assistant tool calls still missing results in the next user message | Only edits assistant calls; keeps a placeholder for emptied turns |
 | `ccr-doctor` | Environment drift across Claude Code / CCR profile / wrapper; permissions; optional health & usage | Offline by default; parses wrappers, never executes them |
 | `check_public_content.py` | Likely credentials, personal paths, unexpected files before publishing | Reports locations only, never matched values |
 
-The media transform in one line:
+### Keep the picture or remove it?
 
-```text
-tool_result: [image(base64…), text("Build passed")]
-              ↓
-tool_result: [text("[image omitted]"), text("Build passed")]
+Some adapters discard images inside a tool result but accept images in user content. Compare the three layouts offline using a synthetic one-pixel PNG.
+
+```bash
+node examples/compare-image-modes.mjs
 ```
 
-**Lossy compatibility, not a multimodal upgrade** — use only against an upstream with a confirmed problem.
+| Mode | Inside tool result | At user level | Original tool ID |
+| --- | --- | --- | --- |
+| No provider selected | 1 | 0 | Kept |
+| [Strip](examples/plugin-config.example.json) | 0 | 0 | Kept |
+| [Lift](examples/lift-tool-images.example.json) | 0 | 1 | Kept |
+
+Lift places a numbered marker where each image was. Labeled images follow all tool results, ahead of the user's original text or uploads. This changes how tool content is presented. Only enable it for trusted images that may be sent to that provider. Images can incur charges. No vision or cost improvement is guaranteed.
 
 ### Repository layout
 
 ```text
-plugins/tool-result-compat/   the two gateway transforms (single .mjs, no deps)
+plugins/tool-result-compat/   gateway compatibility transforms (single .mjs, no deps)
 bin/ccr-doctor.sh             thin entry for the doctor
 scripts/doctor.py             static diagnostics (bounded reads, snapshot DB)
 scripts/check_public_content.py  publish-content gate (worktree / index / HEAD)
@@ -90,7 +97,7 @@ Exit codes: `0` PASS/WARN, `1` FAIL (or WARN under `--strict`), `2` invalid argu
 
 ### Evaluate the plugin before wiring it in
 
-`setup(ctx)` returns two `gatewayRequestTransforms`, selectable by ID. **No provider is selected by default, so nothing changes until you opt in.** See the [configuration example](examples/plugin-config.example.json) — it is not a complete registration file, and this repo deliberately ships no install command for an unverified host interface.
+`setup(ctx)` returns gateway request transforms. No provider is selected by default. After selecting one, omitted or empty `transforms` preserves the original strip and partial-round behavior. Explicitly select `lift-tool-images` to lift. It cannot be combined with `strip-tool-images`. Add `fix-partial-tool-rounds` only when needed. The examples contain plugin options only.
 
 #### Check the installed host version
 
@@ -122,7 +129,7 @@ Git modes read the selected object snapshot (not worktree files), reject links/s
 - **No** global bundle patching, auto-registration, model switching, or credential storage.
 - **No** stop/restart/kill, database restore, checkpoint, or permission changes.
 - **No** personal configurations, conversations, screenshots, or production replays bundled.
-- Static review findings were fixed and re-reviewed; that is not a security certification.
+- Earlier fixes received a separate static review. That review did not cover the 0.2.0 changes.
 
 ### Contribute & license
 
@@ -143,7 +150,7 @@ MIT licensed. Independent from, and not endorsed by, [Claude Code Router](https:
 
 CCR Toolkit 把这两个修复，加上漂移检查与发布门禁，提取成一套**源码可读、离线可测、按需接入**的小工具，不需要照搬任何人的密钥或路由配置。
 
-> **实验候选版 `0.1.0` · 非官方。** 算法有合成测试；真实 CCR 插件加载尚未验证。适合先评估、再适配，不是开箱即用的安装器。
+> **实验性[预发布版 v0.2.0](https://github.com/LingXi-fur/ccr-toolkit/releases/tag/v0.2.0) · 非官方。** 离线样例验证了消息结构。真实 CCR 加载和上游视觉效果仍未验证。
 
 ### 快速开始
 
@@ -161,25 +168,32 @@ bash scripts/test.sh
 
 | 组件 | 解决什么 | 防护 |
 | --- | --- | --- |
+| `lift-tool-images` | 把支持的工具图片移到同条用户消息中 | 单独选择，仅用于可信图片 |
 | `strip-tool-images` | 工具结果媒体与检测到的大二进制 → 文本占位 | 必须显式选 provider；顶层 user 媒体不动 |
 | `fix-partial-tool-rounds` | 略去下一条 user 消息中仍无结果的 assistant 工具调用 | 只改 assistant 调用；空回合保留占位 |
 | `ccr-doctor` | Claude Code / CCR profile / wrapper 三面环境漂移；权限；可选健康与用量 | 默认离线；解析 wrapper、绝不执行 |
 | `check_public_content.py` | 发布前的疑似凭据、个人路径、非预期文件 | 只报位置，不回显命中内容 |
 
-媒体变换一行示例：
+### 工具截图该保留还是移除？
 
-```text
-tool_result: [image(base64…), text("Build passed")]
-              ↓
-tool_result: [text("[image omitted]"), text("Build passed")]
+有的适配器会丢弃工具结果内的图片，却接受用户消息里的图片。用一张合成的单像素 PNG 即可离线比较三种模式。
+
+```bash
+node examples/compare-image-modes.mjs
 ```
 
-**这是有损兼容，不是多模态增强**——仅用于已确认有问题的上游。
+| 模式 | 工具结果内图片 | 用户消息顶层图片 | 原工具调用 ID |
+| --- | --- | --- | --- |
+| 未选择 provider | 1 | 0 | 保留 |
+| [移除图片](examples/plugin-config.example.json) | 0 | 0 | 保留 |
+| [移动图片](examples/lift-tool-images.example.json) | 0 | 1 | 保留 |
+
+移动模式在每张图的原位置留下编号，把带相同编号的图片放到整组工具结果之后、原用户文字和上传内容之前。该模式会改变工具内容的呈现身份，只应用于可信且允许发送给该 provider 的图片。图片仍可能计费，不能保证模型识图或降低用量。
 
 ### 仓库布局
 
 ```text
-plugins/tool-result-compat/   两个网关 transform（单 .mjs，零依赖）
+plugins/tool-result-compat/   网关兼容变换（单 .mjs，零依赖）
 bin/ccr-doctor.sh             doctor 薄入口
 scripts/doctor.py             静态诊断（有界读取、快照查库）
 scripts/check_public_content.py  发布内容门禁（工作区 / 暂存 / HEAD）
@@ -212,7 +226,7 @@ bash bin/ccr-doctor.sh --usage --expected-model example-model --expected-provide
 
 ### 插件先评估，再接入
 
-`setup(ctx)` 返回两个 `gatewayRequestTransforms`，按 ID 可分别启用。**默认不选任何 provider，未显式启用前不改任何请求。** 见[配置样例](examples/plugin-config.example.json)——它不是完整注册文件，宿主接口未验证前本仓库刻意不提供安装命令。
+默认不选任何 provider。选择 provider 后，省略 `transforms` 或传空列表会沿用原来的媒体移除和部分回合修复。移动图片必须显式指定 `lift-tool-images`，与 `strip-tool-images` 互斥。若同时需要部分回合修复，再明确加入 `fix-partial-tool-rounds`。样例仅含插件选项，不包含宿主注册。
 
 #### 检查已安装宿主的版本
 
@@ -244,7 +258,7 @@ Git 模式读选定对象快照（不是工作区文件）；链接、子模块�
 - **不**改全局 bundle、不自动注册、不切模型、不存凭据。
 - **不** stop/restart/kill、不恢复数据库、不 checkpoint、不改权限。
 - **不**附带个人配置、会话、截图或生产重放。
-- 静态复核发现的问题已修复并复核；不把这包装成安全认证。
+- 早期修复的独立静态复核仅覆盖当时的代码，未覆盖 0.2.0 新增内容。
 
 ### 贡献与许可
 

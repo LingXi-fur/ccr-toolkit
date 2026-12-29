@@ -142,3 +142,131 @@ test('duplicate tool_use id in later round stays pending', async () => {
   assert.equal(changed.body.messages[1].content[0].type, 'tool_result');
   assert.deepEqual(changed.body.messages[2].content, [text('[pending tool calls omitted]')]);
 });
+
+const liftId = 'lift-tool-images';
+const liftPlugin = (extras = {}) => plugin({ providers: [provider], transforms: [liftId], ...extras });
+const lift = (body, p = liftPlugin()) => apply(p, body, route, liftId);
+const toolResult = (id, content) => ({ type: 'tool_result', tool_use_id: id, content });
+const inline = (label, mime = 'image/png') => ({
+  type: 'image', source: { type: 'base64', media_type: mime, data: Buffer.from(label).toString('base64') },
+});
+
+test('legacy defaults and empty transform lists still omit tool images', async () => {
+  for (const transforms of [undefined, [], '']) {
+    const p = plugin({ providers: [provider], transforms });
+    assert.deepEqual(p.gatewayRequestTransforms.map((t) => t.id), ['strip-tool-images', 'fix-partial-tool-rounds']);
+    const out = await apply(p, result([image()]));
+    assert.deepEqual(out.body.messages[0].content[0].content, [text('[image omitted]')]);
+  }
+});
+test('lifting and stripping cannot be selected together', () => {
+  for (const transforms of [[liftId, 'strip-tool-images'], 'strip-tool-images, lift-tool-images']) {
+    assert.throws(() => plugin({ providers: [provider], transforms }), /mutually exclusive/);
+  }
+});
+test('lifting requires an explicit provider and a matching route without logging payloads', async () => {
+  const body = freeze(result([inline('private-picture')]));
+  for (const providers of [[], 'other']) {
+    const p = liftPlugin({ providers });
+    assert.equal(await lift(body, p), undefined);
+    assert.equal(await apply(p, body, 'malformed-private-route', liftId), undefined);
+    assert.ok(p.warnings.every((s) => !s.includes(provider) && !s.includes('private') &&
+      !s.includes(body.messages[0].content[0].content[0].source.data)));
+  }
+});
+test('image-only results stay paired with their tool call and retain a text marker', async () => {
+  const original = inline('photo');
+  const body = freeze(result([original]));
+  const out = await lift(body);
+  const blocks = out.body.messages[0].content;
+  assert.equal(blocks[0].tool_use_id, 'call-1');
+  assert.deepEqual(blocks[0].content, [text('[Tool result 1, image 1 attached below]')]);
+  assert.deepEqual(blocks.slice(1), [text('Tool result 1, image 1'), original]);
+  assert.equal(body.messages[0].content[0].content[0], original);
+  assert.equal(await lift(out.body), undefined);
+});
+test('parallel tool results remain first, multiple images retain origin and user content order', async () => {
+  const a = inline('a'), b = inline('b', 'image/jpeg'), c = inline('c', 'image/webp');
+  const question = text('Which one changed?'), upload = inline('user');
+  const first = toolResult('opaque-a', [text('before'), a, text('middle'), b]);
+  const second = toolResult('opaque-b', 'unchanged');
+  const third = { ...toolResult('opaque-c', [c]), is_error: false };
+  const original = freeze({ messages: [{ role: 'user', content: [first, second, third, question, upload] }] });
+  const out = (await lift(original)).body;
+  assert.deepEqual(out.messages[0].content, [
+    toolResult('opaque-a', [text('before'), text('[Tool result 1, image 1 attached below]'),
+      text('middle'), text('[Tool result 1, image 2 attached below]')]),
+    second,
+    { ...toolResult('opaque-c', [text('[Tool result 3, image 1 attached below]')]), is_error: false },
+    text('Tool result 1, image 1'), a, text('Tool result 1, image 2'), b,
+    text('Tool result 3, image 1'), c, question, upload,
+  ]);
+  assert.equal(original.messages[0].content.length, 5);
+  assert.equal(await lift(out), undefined);
+});
+test('lifting applies to user tool results only, not top-level or non-user images', async () => {
+  for (const role of ['assistant', 'system', undefined]) {
+    assert.equal(await lift(freeze({ messages: [{ role, content: [toolResult('a', [image()])] }] })), undefined);
+  }
+  assert.equal(await lift({ messages: [{ role: 'user', content: [image()] }] }), undefined);
+});
+test('URLs, references, documents, empty data and unexpected image formats stay untouched', async () => {
+  const kept = [
+    { type: 'image', source: { type: 'url', url: 'https://cdn.example/item.png' } },
+    { type: 'image', source: { type: 'file', file_id: 'file-placeholder' } },
+    { type: 'document', source: image().source },
+    inline('unsupported', 'image/tiff'), inline(''),
+    { type: 'image', source: { ...image().source, data: '    ' } },
+    { type: 'image', source: { ...image().source, data: 'https://cdn.example/item.png' } },
+    { type: 'tool_reference', tool_name: 'read' },
+    text('ok'), null,
+  ];
+  assert.equal(await lift(freeze(result(kept))), undefined);
+  const mixed = (await lift(freeze(result([...kept, inline('test', 'image/gif')])))).body.messages[0].content;
+  assert.deepEqual(mixed[0].content.slice(0, kept.length), kept);
+  assert.deepEqual(mixed[2], inline('test', 'image/gif'));
+});
+test('out-of-order, missing and duplicate tool IDs do not trigger a partial rewrite', async () => {
+  const t = toolResult('id', [image()]);
+  for (const content of [[text('first'), t], [t, text('gap'), toolResult('later', [image()])],
+    [t, t], [t, toolResult(null, [image()])], [toolResult('', [image()])]]) {
+    assert.equal(await lift(freeze({ messages: [{ role: 'user', content }] })), undefined);
+  }
+});
+test('failed results and explicit cache boundaries are not promoted', async () => {
+  const cc = { type: 'ephemeral' };
+  const t = toolResult('call', [image()]);
+  for (const content of [[{ ...t, is_error: true }], [{ ...t, cache_control: cc }],
+    [t, { ...toolResult('call2', 'ok'), cache_control: cc }],
+    [toolResult('call', [{ ...image(), cache_control: cc }])]]) {
+    assert.equal(await lift(freeze({ messages: [{ role: 'user', content }] })), undefined);
+  }
+});
+test('repeated tool IDs in separate messages keep each image in its own turn', async () => {
+  const a = inline('a'), b = inline('b');
+  const assistant = { role: 'assistant', content: [{ type: 'tool_use', id: 'call-1' }] };
+  const original = freeze({ messages: [assistant, ...result([a]).messages, assistant, ...result([b]).messages] });
+  const out = (await lift(original)).body;
+  assert.deepEqual(out.messages.map((m) => m.content.filter((x) => x.type === 'image')), [[], [a], [], [b]]);
+  assert.equal(await lift(out), undefined);
+});
+test('lifting can compose with explicit partial-round repair and remains idempotent', async () => {
+  const p = liftPlugin({ transforms: 'lift-tool-images, fix-partial-tool-rounds' });
+  const call = { type: 'tool_use', id: 'call-1' };
+  let body = freeze({ messages: [
+    { role: 'assistant', content: [call, { type: 'tool_use', id: 'unanswered' }] },
+    ...result([image()]).messages,
+  ] });
+  for (const t of p.gatewayRequestTransforms) body = (await t.transform({ body, routedModel: route }))?.body ?? body;
+  assert.deepEqual(body.messages[0].content, [call]);
+  assert.deepEqual(body.messages[1].content[2], image());
+  for (const t of p.gatewayRequestTransforms) assert.equal(await t.transform({ body, routedModel: route }), undefined);
+});
+test('a large inline image moves once without being duplicated into text or logs', async () => {
+  const p = liftPlugin();
+  const big = inline('pixels.'.repeat(33000));
+  const output = (await lift(freeze(result([big])), p)).body;
+  assert.equal(JSON.stringify(output).split(big.source.data).length, 2);
+  assert.deepEqual(output.messages[0].content[2], big);
+  assert.deepEqual(p.warnings, []);
+});
